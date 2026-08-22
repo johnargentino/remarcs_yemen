@@ -1,0 +1,721 @@
+---
+title: "plos_one"
+output: html_document
+date: "2026-08-06"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+This is the R Markdown file accompanying the publication of...
+
+
+
+#Libraries
+```{r}
+library(tidyverse)
+library(lme4)
+library(tseries)
+library(gridExtra)
+```
+
+
+
+#Load Data
+```{r}
+
+load("../input/models_17aug.RData")
+remarcs_fcs = RCSmixed.fit(mod = mod.fcs,
+                           dat = yem_dat,
+                           resp_var = "fcs_sqrt"
+                           )
+remarcs_fcs = RCSmixed.fit(mod = mod.rcsi,
+                           dat = yem_dat,
+                           resp_var = "rcsi_sqrt"
+                           )
+remarcs_fcs$TS_Pars
+remarcs_rcsi$TS_Pars
+
+
+```
+
+```{r}
+
+# remarcs_fcs = remarcs::RCSmixed.fit(mod = mod.fcs, dat = yem_dat, resp_var = "fcs_sqrt")
+# remarcs_rcsi = remarcs::RCSmixed.fit(mod = mod.rcsi, dat = yem_dat, resp_var = "rcsi_sqrt")
+# save(remarcs_fcs, remarcs_rcsi, file = "../output/remarcs.RData")
+
+```
+#Demonstrate problems with normal mixed effects model
+```{r}
+# me = lmer(data = yem_dat, formula = formula(mod.fcs))
+yem_dat$resid_fcs = residuals(mod.fcs)
+yem_dat$resid_rcsi = residuals(mod.rcsi)
+resid_daily = yem_dat %>%
+  group_by(t) %>%
+  summarize(mean_resid_fcs = mean(resid_fcs), mean_resid_rcsi = mean(resid_rcsi))
+
+plot.ts(resid_daily$mean_resid_fcs)
+plot.ts(resid_daily$mean_resid_rcsi)
+
+acf(resid_daily$mean_resid_fcs)
+acf(resid_daily$mean_resid_rcsi)
+
+
+adf.test(resid_daily$mean_resid_fcs)
+adf.test(resid_daily$mean_resid_rcsi)
+
+```
+
+#Time Series with Covariates
+```{r}
+yem_daily = yem_dat %>%
+  group_by(t) %>%
+  summarize(sqrt_fcs = mean(fcs_sqrt),
+            ram = mean(ram), 
+            idp = mean(idp),
+            assist = mean(assist),
+            idp_assist = mean(idp * assist))
+xreg_covs = as.matrix(dplyr::select(yem_daily, -sqrt_fcs))
+
+arma_cov = arima(yem_daily$sqrt_fcs, order = c(1,0,1), xreg = xreg_covs)
+arma_cov
+```
+
+
+
+```{r}
+fixef(me)
+remarcs_fcs$Beta_Pars
+```
+
+```{r}
+summary(me)
+remarcs_fcs$TS_Pars
+```
+
+```{r}
+logLik(me)
+remarcs_fcs$`log(likelihood)`
+```
+
+```{r}
+rand_eff <- predict(me, re.form = NULL) -
+    predict(me, re.form = NA)
+remarcs_resid = yem$fcs_sqrt - remarcs_fcs$Fitted_Values[,"Reg"] - rand_eff - remarcs_fcs$Fitted_Values[,"TS"]
+yem$final_resid = remarcs_resid
+
+final_daily = yem %>%
+  group_by(t) %>%
+  summarize(mean_resid = mean(final_resid))
+
+plot.ts(final_daily$mean_resid)
+acf(final_daily$mean_resid)
+
+```
+
+
+
+```{r}
+yem_dat$resid_fcs_final = yem_dat$fcs_sqrt - remarcs_fcs$Fitted_Values$Reg - remarcs_fcs$Fitted_Values$TS 
+yem_dat$resid_rcsi_final = yem_dat$rcsi_sqrt - remarcs_rcsi$Fitted_Values$Reg - remarcs_rcsi$Fitted_Values$TS
+
+yem_dat$arman_fcs_final = yem_dat$fcs_sqrt - remarcs_fcs$Fitted_Values$Reg 
+yem_dat$arman_rcsi_final = yem_dat$rcsi_sqrt - remarcs_rcsi$Fitted_Values$Reg 
+
+resid_daily = yem_dat %>%
+  group_by(t) %>%
+  summarize(mean_resid_fcs = mean(resid_fcs),
+            mean_resid_rcsi = mean(resid_rcsi),
+            mean_resid_fcs_final = mean(resid_fcs_final), 
+            mean_resid_rcsi_final = mean(resid_rcsi_final),
+            arman_fcs = mean(arman_fcs_final),
+            arman_rcsi = mean(arman_rcsi_final))
+
+resid_daily = left_join(tibble(t = 1:max(resid_daily$t)), resid_daily)
+
+plot.ts(resid_daily$mean_resid_fcs_final)
+plot.ts(resid_daily$mean_resid_rcsi_final)
+
+plot.ts(resid_daily$arman_fcs)
+plot.ts(resid_daily$arman_rcsi)
+
+acf(resid_daily$mean_resid_fcs_final, na.action = na.pass)
+acf(resid_daily$mean_resid_rcsi_final, na.action = na.pass)
+
+acf(resid_daily$arman_fcs)
+acf(resid_daily$arman_rcsi)
+
+adf.test(resid_daily$mean_resid_fcs_final %>% na.omit())
+adf.test(resid_daily$mean_resid_rcsi_final %>% na.omit())
+
+adf.test(resid_daily$arman_fcs %>% na.omit())
+adf.test(resid_daily$arman_rcsi %>% na.omit())
+
+remarcs_fcs$Fitted_Values[,"TS"] %>% unique() %>% adf.test()
+remarcs_rcsi$Fitted_Values[,"TS"] %>% unique() %>% adf.test()
+
+```
+
+###Possible duplicates
+```{r}
+library(dplyr)
+
+dat <- yem_dat |>
+  dplyr::mutate(
+    fingerprint = paste(
+      hoh_f,
+      idp,
+      adm1,
+      adm2,
+      med,
+      school,
+      borrow,
+      inc_AgrProd,
+      inc_AgrSales,
+      inc_SalaryPension,
+      inc_RemittancesFamily,
+      inc_BrokerCommerceRenting,
+      inc_PettyTradeCrafts,
+      inc_BeggingAid,
+      inc_CollectFirewood,
+      inc_Driver,
+      inc_NonAgrLabor,
+      inc_SeafoodProd,
+      inc_SelfEmpl,
+      inc_None,
+      inc_AgrLabor,
+      sep = "_"
+    )
+  )
+length(unique(dat$fingerprint))
+
+```
+#maps
+```{r}
+load("../input/yem_shp.RData")
+#save(adm1_shp,adm2_shp, file = "../input/yem_shp.RData")
+
+hadramaut_lookup <- tibble(
+  re_name = rownames(remarcs_fcs$`Random Effects`$`adm1:adm2`)
+) %>%
+  separate(
+    re_name,
+    into = c("adm1", "adm2"),
+    sep = ":",
+    remove = TRUE
+  ) %>%
+  filter(adm1 %in% c("Hadramaut_Mukalla", "Hadramaut_Sayoun"))
+
+hadramaut_shp <- hadramaut_lookup %>%
+  left_join(
+    adm2_shp,
+    by = c("adm2" ="shapeName")
+  )
+
+hadramaut_split <- hadramaut_shp %>%
+  group_by(adm1) %>%
+  summarise(
+    geom = st_union(geometry)
+  )
+
+adm1_new <- adm1_shp %>%
+  filter(NAME_1 != "Hadramaut") %>%
+  mutate(adm1 = NAME_1) %>%
+  bind_rows(hadramaut_split)
+
+adm1_effects = ranef(mod.fcs)$'adm1' %>% rownames() 
+adm1_effects = tibble(adm1 = adm1_effects, 
+                      fcs_first = ranef(mod.fcs)$'adm1'[,1] %>% round(4), 
+                      fcs_last = remarcs_fcs$`Random Effects`$'adm1'[,1] %>% round(4),
+                      rcsi_first = ranef(mod.rcsi)$'adm1'[,1] %>% round(4),
+                      rcsi_last = remarcs_rcsi$`Random Effects`$'adm1'[,1] %>% round(4))
+
+
+adm1_shp = adm1_new %>%
+  left_join(adm1_effects, by = c("adm1"))
+
+
+#mukalla_districts = c("Ad Dis","Al Mukalla","Al Mukalla City","Ar Raydah Wa Qusayar","Ash Shihr","Brom Mayfa","Ghayl Ba Wazir")
+#sayoun_districts = c("Adh Dhlia'ah","Al Abr","Al Qaf","Al Qatn","Amd","As Sawm","Daw'an","Ghayl Bin Yamin","Hagr As Sai'ar","Hajr", "Huraidhah","Rakhyah","Rumah","Sah","Sayun","Shibam","Tarim","Thamud","Wadi Al Ayn", "Yabuth")
+
+#########
+#SPLIT HADRAMAUT SHP
+# hadramaut_split <- adm2_shp %>%
+#   filter(adm1 == "Hadramaut") %>%
+#   mutate(
+#     adm1 = case_when(
+#       adm2 %in% mukalla_districts ~ "Hadramaut_Mukalla",
+#       adm2 %in% sayoun_districts  ~ "Hadramaut_Sayoun"
+#     )
+#   ) %>%
+#   group_by(adm1) %>%
+#   summarise(geometry = st_union(geometry))
+
+# Identify the 5 regions with largest magnitude
+label_data <- adm1_shp %>%
+  mutate(abs_fcs = abs(fcs_last)) %>%
+  slice_max(order_by = abs_fcs, n = 5) %>%
+  st_point_on_surface()
+
+# Get coordinates for ggrepel
+label_coords <- label_data %>%
+  mutate(
+    x = st_coordinates(.)[, 1],
+    y = st_coordinates(.)[, 2]
+  ) %>%
+  st_drop_geometry()
+
+ggplot(data = adm1_shp) + 
+  geom_sf(
+    aes(fill = fcs_last),
+    color = "black"
+  ) +
+  
+  geom_label_repel(
+    data = label_coords,
+    aes(
+      x = x,
+      y = y,
+      label = paste0(adm1, "\n", round(fcs_last, 2))
+    ),
+    size = 4,
+    fontface = "bold",
+    fill = "white",
+    color = "black",
+    box.padding = 0.5,
+    point.padding = 0.3,
+    force = 2,
+    segment.color = "black",
+    segment.linewidth = 0.5,
+    min.segment.length = 0,
+    seed = 123
+  ) +
+  
+  scale_fill_gradient(
+    low = "blue",
+    high = "yellow",
+    name = "",
+    guide = guide_colorbar(
+      frame.colour = "black",
+      frame.linewidth = 0.5
+    )
+  ) +
+  xlab("Longitude") + 
+  ylab("Latitude") + 
+  ggtitle("Final Estimates of Governorate Intercepts (FCS)") +
+  theme(
+    plot.title = element_text(
+      size = 16,
+      face = "bold",
+      hjust = .5
+    ),
+    plot.caption = element_text(size = 12)
+  )
+
+ggsave("../plos_one/Figures/fcs.png", width = 8, height = 6)
+
+label_data <- adm1_shp %>%
+  mutate(abs_rcsi = abs(rcsi_last)) %>%
+  slice_max(order_by = abs_rcsi, n = 5) %>%
+  st_point_on_surface()
+
+# Get coordinates for ggrepel
+label_coords <- label_data %>%
+  mutate(
+    x = st_coordinates(.)[, 1],
+    y = st_coordinates(.)[, 2]
+  ) %>%
+  st_drop_geometry()
+
+ggplot(data = adm1_shp) + 
+  geom_sf(
+    aes(fill = rcsi_last),
+    color = "black"
+  ) +
+  
+  geom_label_repel(
+    data = label_coords,
+    aes(
+      x = x,
+      y = y,
+      label = paste0(adm1, "\n", round(rcsi_last, 2))
+    ),
+    size = 4,
+    fontface = "bold",
+    fill = "white",
+    color = "black",
+    box.padding = 0.5,
+    point.padding = 0.3,
+    force = 2,
+    segment.color = "black",
+    segment.linewidth = 0.5,
+    min.segment.length = 0,
+    seed = 123
+  ) +
+  
+  scale_fill_gradient(
+    low = "blue",
+    high = "yellow",
+    name = "",
+    guide = guide_colorbar(
+      frame.colour = "black",
+      frame.linewidth = 0.5
+    )
+  ) +
+  xlab("Longitude") + 
+  ylab("Latitude") + 
+  ggtitle("Final Estimates of Governorate Intercepts (FCS)") +
+  theme(
+    plot.title = element_text(
+      size = 16,
+      face = "bold",
+      hjust = .5
+    ),
+    plot.caption = element_text(size = 12)
+  )
+
+ggsave("../plos_one/Figures/rcsi.png", width = 8, height = 6)
+
+```
+
+#Fitted plots
+
+```{r}
+# Build tidy data with separate assisted/residency flags
+T = max(yem_dat$t)
+
+ram = yem_dat %>%
+  group_by(t) %>%
+  summarize(ram = mean(ram))
+ram = left_join(tibble(t = 1:T), ram)
+ram = ram$ram
+
+
+wheat = yem_dat %>%
+  group_by(t) %>%
+  summarize(wheat = mean(price_wheat_flour))
+wheat = left_join(tibble(t = 1:T), wheat)
+wheat = wheat$wheat
+
+
+
+base = cbind(1,0,0,0,0,0,0,ram,(1:T), 11, wheat,0,1,0,0,0,0,0,0,0,0,0,0,0) 
+
+asst = cbind(1,0,1,0,0,0,0,ram,(1:T), 11, wheat,0,1,0,0,0,0,0,0,0,0,0,0,0)
+
+ai = cbind(1,1,1,0,0,0,0,ram,(1:T), 11, wheat,0,1,0,0,0,0,0,0,0,0,0,0,1)
+
+idp = cbind(1,1,0,0,0,0,0,ram,(1:T), 11, wheat,0,1,0,0,0,0,0,0,0,0,0,0,0)
+
+base <- apply(base, 2, function(x) {
+  approx(
+    x = which(!is.na(x)),
+    y = x[!is.na(x)],
+    xout = seq_along(x)
+  )$y
+})
+
+asst <- apply(asst, 2, function(x) {
+  approx(
+    x = which(!is.na(x)),
+    y = x[!is.na(x)],
+    xout = seq_along(x)
+  )$y
+})
+
+ai <- apply(ai, 2, function(x) {
+  approx(
+    x = which(!is.na(x)),
+    y = x[!is.na(x)],
+    xout = seq_along(x)
+  )$y
+})
+
+idp <- apply(idp, 2, function(x) {
+  approx(
+    x = which(!is.na(x)),
+    y = x[!is.na(x)],
+    xout = seq_along(x)
+  )$y
+})
+
+base = base %*% remarcs_fcs$Beta_Pars[,1]
+asst = asst %*% remarcs_fcs$Beta_Pars[,1]
+idp = idp %*% remarcs_fcs$Beta_Pars[,1]
+ai = ai %*% remarcs_fcs$Beta_Pars[,1]
+
+plot_df <- data.frame(
+  date  = rep(yem_dat$date[1] + (1:T), 4),
+  value = c(base, asst, ai, idp),
+  Displacement = rep(c("Resident", "Resident", "IDP", "IDP"), each = T),
+  Assistance  = rep(c("Unassisted", "Assisted", "Assisted", "Unassisted"), each = T)
+)
+plot_df = plot_df %>%
+  mutate(day = as.integer(date))
+plot_df = plot_df %>%
+  filter(day %% 30 == 0)
+
+
+ggplot(plot_df, aes(x = date, y = value ^ 2, 
+                    fill = Assistance,   # border
+                    shape = Displacement)) +    # inside
+  geom_point(size = 2, color = "black") + 
+  scale_fill_manual(
+    values = c("Unassisted" = "white", "Assisted" = "blue")
+  ) +
+  scale_shape_manual(
+    values = c("Resident" = 24, "IDP" = 22)
+  ) +
+  xlab("Date") +
+  ylab("FCS") +
+  #ggtitle("Fitted FCS Values After Final Update") +
+  geom_hline(yintercept = (42.5), color = "red", linetype = "dashed") +
+  annotate(
+    "text",
+    x = min(yem_dat$date[1] + (1:T)) + 20,  
+    y = (42),               
+    label = "",
+    color = "red",
+    hjust = 0
+  ) +
+  theme(base_size = 14) + 
+  guides(
+    fill = guide_legend(override.aes = list(shape = 21, color = "black", size = 3)),
+    shape = guide_legend(override.aes = list(size = 3))
+  ) +
+  theme(legend.position = "right")
+
+
+ggsave("../plos_one/Figures/fitted_fcs.png", width = 7, height = 6)
+
+
+base = cbind(1,0,0,0,0,1,1,0,ram,0,wheat,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0) 
+
+asst = cbind(1,0,0,1,0,1,1,0,ram,0,wheat,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0)
+
+ai   = cbind(1,0,1,1,0,1,1,0,ram,0,wheat,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1)
+
+idp  = cbind(1,0,1,0,0,1,1,0,ram,0,wheat,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0)
+
+base <- apply(base, 2, function(x) {
+  approx(
+    x = which(!is.na(x)),
+    y = x[!is.na(x)],
+    xout = seq_along(x)
+  )$y
+})
+
+asst <- apply(asst, 2, function(x) {
+  approx(
+    x = which(!is.na(x)),
+    y = x[!is.na(x)],
+    xout = seq_along(x)
+  )$y
+})
+
+ai <- apply(ai, 2, function(x) {
+  approx(
+    x = which(!is.na(x)),
+    y = x[!is.na(x)],
+    xout = seq_along(x)
+  )$y
+})
+
+idp <- apply(idp, 2, function(x) {
+  approx(
+    x = which(!is.na(x)),
+    y = x[!is.na(x)],
+    xout = seq_along(x)
+  )$y
+})
+
+base = base %*% remarcs_rcsi$Beta_Pars[,1]
+
+asst = asst %*% remarcs_rcsi$Beta_Pars[,1]
+idp = idp %*% remarcs_rcsi$Beta_Pars[,1]
+ai = ai %*% remarcs_rcsi$Beta_Pars[,1]
+
+plot_df <- data.frame(
+  date  = rep(yem_dat$date[1] + (1:T), 4),
+  value = c(base, asst, ai, idp),
+  Displacement = rep(c("Resident", "Resident", "IDP", "IDP"), each = T),
+  Assistance  = rep(c("Unassisted", "Assisted", "Assisted", "Unassisted"), each = T)
+)
+plot_df = plot_df %>%
+  mutate(day = as.integer(date))
+plot_df = plot_df %>%
+  filter(day %% 30 == 0)
+
+
+ggplot(plot_df, aes(x = date, y = value ^ 2, 
+                    fill = Assistance,   # border
+                    shape = Displacement)) +    # inside
+  geom_point(size = 2, color = "black") + 
+  scale_fill_manual(
+    values = c("Unassisted" = "white", "Assisted" = "blue")
+  ) +
+  scale_shape_manual(
+    values = c("Resident" = 24, "IDP" = 22)
+  ) +
+  xlab("Date") +
+  ylab("rCSI") +
+  #ggtitle("Fitted FCS Values After Final Update") +
+  geom_hline(yintercept = 18, color = "red", linetype = "dashed") +
+  annotate(
+    "text",
+    x = min(yem_dat$date[1] + (1:T)) + 20,  
+    y = sqrt(42),               
+    label = "",
+    color = "red",
+    hjust = 0
+  ) +
+  theme(base_size = 14) + 
+  guides(
+    fill = guide_legend(override.aes = list(shape = 21, color = "black", size = 3)),
+    shape = guide_legend(override.aes = list(size = 3))
+  ) +
+  theme(legend.position = "right")
+
+ggsave("../plos_one/Figures/fitted_rcsi.png", width = 7, height = 6)
+#load("../output/remarcs.RData")
+```
+```{r}
+# u_hat_initial_rcsi = remarcs_rcsi$`Initial Time Series Estimate`
+# u_hat_initial_fcs = remarcs_fcs$`Initial Time Series Estimate`
+```
+
+
+```{r}
+resid_daily = resid_daily[is.na(resid_daily[,"mean_resid_fcs"])== FALSE,]
+png("../plos_one/Figures/fcs_grid_before.png")
+# Compute ACF manually (as before)
+acf1 <- acf(resid_daily$mean_resid_fcs, plot = FALSE, na.action = na.pass)
+acf2 <- acf(resid_daily$mean_resid_fcs_final, plot = FALSE, na.action = na.pass)
+
+acf_df1 <- data.frame(lag = acf1$lag, acf = acf1$acf)
+acf_df2 <- data.frame(lag = acf2$lag, acf = acf2$acf)
+
+# --- ggplot: Residuals before
+p1 <- ggplot() + 
+  geom_point(aes(x = resid_daily$t, 
+                 y = resid_daily$mean_resid_fcs),
+             col = "blue", size = 0.5) + 
+  geom_point(aes(x = resid_daily$t, 
+                 y = u_hat_initial_fcs),
+             col = "orange", size = 0.5) + 
+  xlab("Date") + ylab("Residual") + 
+  ylim(c(-0.5, 0.5)) +
+  theme_bw(base_size = 14) +
+  ggtitle("A")
+
+# --- ggplot: Residuals after
+p2 <- ggplot() + 
+  geom_point(aes(x = resid_daily$t, 
+                 y = resid_daily$mean_resid_fcs_final),
+             col = "blue", size = 0.5) +
+  xlab("Date") + ylab("Residual") + 
+  ylim(c(-0.5, 0.5)) +
+  theme_bw(base_size = 14) +
+  ggtitle("B")
+
+# --- ggplot: ACF before
+g1 <- ggplot(acf_df1, aes(x = lag, y = acf)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  xlab("Lag") + ylab("ACF") +
+  theme_bw(base_size = 14) +
+  ggtitle("C")
+
+# --- ggplot: ACF after
+g2 <- ggplot(acf_df2, aes(x = lag, y = acf)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  xlab("Lag") + ylab("ACF") +
+  theme_bw(base_size = 14) +
+  ggtitle("D")
+
+# --- Combine in 2x2 grid with labels
+final_plot <- grid.arrange(
+  p1, p2, g1, g2,
+  ncol = 2, nrow = 2
+)
+
+# Display
+final_plot
+
+
+# Arrange all four in a 2x2 grid
+
+
+dev.off()
+
+```
+
+```{r}
+# u_hat_initial_rcsi = remarcs_rcsi$`Initial Time Series Estimate`
+# u_hat_initial_fcs = remarcs_fcs$`Initial Time Series Estimate`
+```
+
+
+```{r}
+
+png("../plos_one/Figures/rcsi_grid_before.png")
+# Compute ACF manually (as before)
+acf1 <- acf(resid_daily$mean_resid_rcsi, plot = FALSE, na.action = na.pass)
+acf2 <- acf(resid_daily$mean_resid_rcsi_final, plot = FALSE, na.action = na.pass)
+
+acf_df1 <- data.frame(lag = acf1$lag, acf = acf1$acf)
+acf_df2 <- data.frame(lag = acf2$lag, acf = acf2$acf)
+
+# --- ggplot: Residuals before
+p1 <- ggplot() + 
+  geom_point(aes(x = resid_daily$t, 
+                 y = resid_daily$mean_resid_rcsi),
+             col = "blue", size = 0.5) + 
+  geom_point(aes(x = resid_daily$t, 
+                 y = u_hat_initial_rcsi),
+             col = "orange", size = 0.5) + 
+  xlab("Date") + ylab("Residual") + 
+  ylim(c(-0.5, 0.5)) +
+  theme_bw(base_size = 14) +
+  ggtitle("A")
+
+# --- ggplot: Residuals after
+p2 <- ggplot() + 
+  geom_point(aes(x = resid_daily$t, 
+                 y = resid_daily$mean_resid_rcsi_final),
+             col = "blue", size = 0.5) +
+  xlab("Date") + ylab("Residual") + 
+  ylim(c(-0.5, 0.5)) +
+  theme_bw(base_size = 14) +
+  ggtitle("B")
+
+# --- ggplot: ACF before
+g1 <- ggplot(acf_df1, aes(x = lag, y = acf)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  xlab("Lag") + ylab("ACF") +
+  theme_bw(base_size = 14) +
+  ggtitle("C")
+
+# --- ggplot: ACF after
+g2 <- ggplot(acf_df2, aes(x = lag, y = acf)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  xlab("Lag") + ylab("ACF") +
+  theme_bw(base_size = 14) +
+  ggtitle("D")
+
+# --- Combine in 2x2 grid with labels
+final_plot <- grid.arrange(
+  p1, p2, g1, g2,
+  ncol = 2, nrow = 2
+)
+
+# Display
+final_plot
+
+
+# Arrange all four in a 2x2 grid
+
+
+dev.off()
+
+```
