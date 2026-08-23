@@ -29,7 +29,7 @@ remarcs_fcs = RCSmixed.fit(mod = mod.fcs,
                            dat = yem_dat,
                            resp_var = "fcs_sqrt"
                            )
-remarcs_fcs = RCSmixed.fit(mod = mod.rcsi,
+remarcs_rcsi = RCSmixed.fit(mod = mod.rcsi,
                            dat = yem_dat,
                            resp_var = "rcsi_sqrt"
                            )
